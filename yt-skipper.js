@@ -9,6 +9,49 @@
   let velocidadeAntes = 1;
   let anuncioAtivo = false;
 
+  function simularCliqueReal(elemento) {
+    const eventos = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
+    eventos.forEach((tipo) => {
+      elemento.dispatchEvent(
+        new MouseEvent(tipo, {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+        })
+      );
+    });
+  }
+
+  function encontrarBotaoPular() {
+    // 1. Tenta pelos seletores conhecidos do YouTube
+    const seletores = [
+      ".ytp-skip-ad-button",
+      ".ytp-ad-skip-button-modern",
+      ".ytp-ad-skip-button",
+      'button[id^="skip-button"]',
+      'button[class*="skip-ad"]',
+    ];
+
+    for (const sel of seletores) {
+      const btn = document.querySelector(sel);
+      if (btn && btn.offsetParent !== null) return btn;
+    }
+
+    // 2. Fallback: procura qualquer botão visível no player com "Pular" ou "Skip"
+    const botoes = document.querySelectorAll("#movie_player button");
+    for (const btn of botoes) {
+      const texto = (btn.innerText || btn.textContent || "").trim().toLowerCase();
+      if (
+        btn.offsetParent !== null &&
+        (texto.includes("pular") || texto.includes("skip"))
+      ) {
+        return btn;
+      }
+    }
+
+    return null;
+  }
+
   setInterval(() => {
     const player = document.querySelector("#movie_player");
     const video = document.querySelector("video.html5-main-video");
@@ -21,41 +64,38 @@
 
     if (temAnuncio) {
       if (!anuncioAtivo) {
-        // Salva o estado original do áudio e da velocidade
         estavaMudoAntes = video.muted;
         velocidadeAntes = video.playbackRate;
         anuncioAtivo = true;
       }
 
-      // Coloca no mudo
-      if (!video.muted) {
-        video.muted = true;
-      }
+      if (!video.muted) video.muted = true;
 
-      // Acelera o anúncio para o máximo suportado (16x)
+      // Acelera para 16x
       if (video.playbackRate !== 16) {
         try {
           video.playbackRate = 16;
         } catch (e) {
-          video.playbackRate = 4; // Fallback caso o navegador limite a velocidade
+          video.playbackRate = 4;
         }
       }
 
-      // Clica no botão de pular se ele existir
-      const botaoPular = document.querySelector(
-        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern"
-      );
+      // Tenta pular direto para o final do anúncio
+      if (isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.5) {
+        video.currentTime = video.duration - 0.1;
+      }
 
+      // Procura e clica no botão de pular com clique simulado
+      const botaoPular = encontrarBotaoPular();
       if (botaoPular) {
-        botaoPular.click();
+        simularCliqueReal(botaoPular);
       }
     } else if (anuncioAtivo) {
-      // O anúncio acabou: restaura áudio e velocidade originais
       video.muted = estavaMudoAntes;
       video.playbackRate = velocidadeAntes;
       anuncioAtivo = false;
     }
-  }, 300);
+  }, 150);
 
-  console.log("✅ YouTube Ad Skipper (com acelerador 16x) ativado!");
+  console.log("✅ YouTube Ad Skipper v2 ativado!");
 })();
