@@ -48,30 +48,64 @@
   // --- Bolinha "invisível" arrastável (Mira de clique) ---
   const dot = document.createElement("div");
   dot.id = "yt-skipper-dot";
-  const posSalva = (localStorage.getItem("__ytSkipperTargetPos") || "").split(",");
-  const posX = parseFloat(posSalva[0]);
-  const posY = parseFloat(posSalva[1]);
+  dot.textContent = "+";
+
+  function obterPosicaoSegura() {
+    const posSalva = (localStorage.getItem("__ytSkipperTargetPos") || "").split(",");
+    let x = parseFloat(posSalva[0]);
+    let y = parseFloat(posSalva[1]);
+    if (!isFinite(x) || x < 0 || x > window.innerWidth - 30) {
+      x = Math.round(window.innerWidth / 2 - 16);
+    }
+    if (!isFinite(y) || y < 0 || y > window.innerHeight - 30) {
+      y = Math.round(window.innerHeight / 2 - 16);
+    }
+    return { x, y };
+  }
+
+  const posInicial = obterPosicaoSegura();
 
   Object.assign(dot.style, {
     position: "fixed",
-    left: isFinite(posX) ? posX + "px" : window.innerWidth - 110 + "px",
-    top: isFinite(posY) ? posY + "px" : window.innerHeight - 160 + "px",
-    width: "26px",
-    height: "26px",
+    left: posInicial.x + "px",
+    top: posInicial.y + "px",
+    width: "32px",
+    height: "32px",
     borderRadius: "50%",
-    border: "2px dashed rgba(255, 60, 60, 0.9)",
-    background: "rgba(255, 0, 0, 0.2)",
-    zIndex: "999998",
+    border: "2px solid #ff3b30",
+    background: "rgba(255, 59, 48, 0.35)",
+    color: "#fff",
+    fontSize: "18px",
+    fontWeight: "700",
+    lineHeight: "28px",
+    textAlign: "center",
+    zIndex: "2147483646",
     cursor: "grab",
-    opacity: "0.15",
-    transition: "opacity 0.2s",
+    opacity: "0.2",
+    transition: "opacity 0.25s",
     display: miraAtiva ? "block" : "none",
     boxSizing: "border-box",
+    userSelect: "none",
+    boxShadow: "0 0 8px rgba(255, 59, 48, 0.8)",
   });
   dot.title = "Arraste para cima do botão Pular";
 
-  dot.addEventListener("mouseenter", () => (dot.style.opacity = "0.9"));
-  dot.addEventListener("mouseleave", () => (dot.style.opacity = "0.15"));
+  let fadeTimer = null;
+  function destacarBolinha() {
+    clearTimeout(fadeTimer);
+    dot.style.opacity = "0.95";
+    fadeTimer = setTimeout(() => {
+      if (!arrastandoDot) dot.style.opacity = "0.2";
+    }, 3000);
+  }
+
+  dot.addEventListener("mouseenter", () => {
+    clearTimeout(fadeTimer);
+    dot.style.opacity = "0.95";
+  });
+  dot.addEventListener("mouseleave", () => {
+    if (!arrastandoDot) dot.style.opacity = "0.2";
+  });
 
   let arrastandoDot = false;
   let dotOx = 0;
@@ -80,6 +114,7 @@
   dot.addEventListener("mousedown", (e) => {
     arrastandoDot = true;
     dot.style.cursor = "grabbing";
+    dot.style.opacity = "0.95";
     const r = dot.getBoundingClientRect();
     dotOx = e.clientX - r.left;
     dotOy = e.clientY - r.top;
@@ -98,6 +133,7 @@
     dot.style.cursor = "grab";
     const r = dot.getBoundingClientRect();
     localStorage.setItem("__ytSkipperTargetPos", `${Math.round(r.left)},${Math.round(r.top)}`);
+    destacarBolinha();
   });
 
   document.body.appendChild(dot);
@@ -110,7 +146,7 @@
       position: "fixed",
       bottom: "80px",
       right: "20px",
-      zIndex: "999999",
+      zIndex: "2147483647",
       display: "flex",
       alignItems: "center",
       gap: "4px",
@@ -189,19 +225,25 @@
       marginLeft: "2px",
     });
 
-    function atualizarBotaoMira() {
+    function atualizarBotaoMira(ativandoAgora) {
       btnMira.style.background = miraAtiva ? "#1a73e8" : "rgba(255,255,255,0.1)";
       btnMira.style.opacity = miraAtiva ? "1" : "0.5";
       btnMira.title = miraAtiva
         ? "Mira ATIVA (arraste a bolinha sobre o botão Pular)"
         : "Mira DESATIVADA (clique para ativar)";
       dot.style.display = miraAtiva ? "block" : "none";
+      if (miraAtiva && ativandoAgora) {
+        const p = obterPosicaoSegura();
+        dot.style.left = p.x + "px";
+        dot.style.top = p.y + "px";
+        destacarBolinha();
+      }
     }
 
     btnMira.addEventListener("click", () => {
       miraAtiva = !miraAtiva;
       localStorage.setItem("__ytSkipperTarget", miraAtiva ? "1" : "0");
-      atualizarBotaoMira();
+      atualizarBotaoMira(true);
     });
 
     // Botão do Modo Pânico
@@ -261,7 +303,7 @@
     pill.appendChild(btnToggle);
 
     atualizarEstiloBotoes();
-    atualizarBotaoMira();
+    atualizarBotaoMira(false);
     atualizarBotaoPanico();
     atualizarBotaoToggle();
     document.body.appendChild(pill);
@@ -312,7 +354,6 @@
     const cx = r.left + r.width / 2;
     const cy = r.top + r.height / 2;
 
-    // Esconde a bolinha por 1ms para pegar exatamente o botão que está embaixo dela
     dot.style.pointerEvents = "none";
     const alvo = document.elementFromPoint(cx, cy);
     dot.style.pointerEvents = "auto";
@@ -344,10 +385,8 @@
         video.currentTime = video.duration;
       }
 
-      // 1. Clica no que estiver embaixo da bolinha manual
       clicarNaMira();
 
-      // 2. Fallback automático pelos seletores conhecidos
       document
         .querySelectorAll(
           ".ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button, .ytp-skip-ad-button__text"
@@ -369,5 +408,5 @@
     }
   }, 150);
 
-  console.log("✅ YouTube Ad Skipper v7 (com Mira Manual) ativado!");
+  console.log("✅ YouTube Ad Skipper v7.1 ativado!");
 })();
