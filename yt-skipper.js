@@ -10,11 +10,12 @@
   let velocidadeAlvo = parseFloat(localStorage.getItem("__ytSkipperSpeed")) || 1;
   let recolhido = localStorage.getItem("__ytSkipperCollapsed") === "1";
   let panicoAtivo = localStorage.getItem("__ytSkipperPanic") === "1";
+  let miraAtiva = localStorage.getItem("__ytSkipperTarget") === "1";
 
   const velocidades = [1, 1.5, 2, 2.5, 3];
   const botoesVel = [];
 
-  // --- Lógica do Modo Pânico (ESC 3x rápido) ---
+  // --- Modo Pânico (ESC 3x rápido) ---
   let escContagem = 0;
   let escTimer = null;
 
@@ -22,7 +23,6 @@
     "keydown",
     (e) => {
       if (!panicoAtivo || e.key !== "Escape") return;
-
       escContagem++;
       clearTimeout(escTimer);
 
@@ -33,21 +33,74 @@
           v.muted = true;
           v.pause();
         }
-        // Tenta fechar a guia; se o navegador bloquear, substitui a página na hora
         window.close();
-        setTimeout(() => {
-          window.location.replace("https://www.google.com");
-        }, 100);
+        setTimeout(() => window.location.replace("https://www.google.com"), 100);
         return;
       }
 
-      // Zera a contagem se demorar mais de 700ms entre os cliques no ESC
       escTimer = setTimeout(() => {
         escContagem = 0;
       }, 700);
     },
     true
   );
+
+  // --- Bolinha "invisível" arrastável (Mira de clique) ---
+  const dot = document.createElement("div");
+  dot.id = "yt-skipper-dot";
+  const posSalva = (localStorage.getItem("__ytSkipperTargetPos") || "").split(",");
+  const posX = parseFloat(posSalva[0]);
+  const posY = parseFloat(posSalva[1]);
+
+  Object.assign(dot.style, {
+    position: "fixed",
+    left: isFinite(posX) ? posX + "px" : window.innerWidth - 110 + "px",
+    top: isFinite(posY) ? posY + "px" : window.innerHeight - 160 + "px",
+    width: "26px",
+    height: "26px",
+    borderRadius: "50%",
+    border: "2px dashed rgba(255, 60, 60, 0.9)",
+    background: "rgba(255, 0, 0, 0.2)",
+    zIndex: "999998",
+    cursor: "grab",
+    opacity: "0.15",
+    transition: "opacity 0.2s",
+    display: miraAtiva ? "block" : "none",
+    boxSizing: "border-box",
+  });
+  dot.title = "Arraste para cima do botão Pular";
+
+  dot.addEventListener("mouseenter", () => (dot.style.opacity = "0.9"));
+  dot.addEventListener("mouseleave", () => (dot.style.opacity = "0.15"));
+
+  let arrastandoDot = false;
+  let dotOx = 0;
+  let dotOy = 0;
+
+  dot.addEventListener("mousedown", (e) => {
+    arrastandoDot = true;
+    dot.style.cursor = "grabbing";
+    const r = dot.getBoundingClientRect();
+    dotOx = e.clientX - r.left;
+    dotOy = e.clientY - r.top;
+    e.stopPropagation();
+  });
+
+  document.addEventListener("mousemove", (e) => {
+    if (!arrastandoDot) return;
+    dot.style.left = e.clientX - dotOx + "px";
+    dot.style.top = e.clientY - dotOy + "px";
+  });
+
+  document.addEventListener("mouseup", () => {
+    if (!arrastandoDot) return;
+    arrastandoDot = false;
+    dot.style.cursor = "grab";
+    const r = dot.getBoundingClientRect();
+    localStorage.setItem("__ytSkipperTargetPos", `${Math.round(r.left)},${Math.round(r.top)}`);
+  });
+
+  document.body.appendChild(dot);
 
   // --- Menu em pílula arrastável ---
   function criarMenuPilula() {
@@ -72,7 +125,6 @@
       color: "#fff",
     });
 
-    // Alça para arrastar
     const handle = document.createElement("span");
     handle.textContent = "⠿";
     handle.title = "Arrastar menu";
@@ -85,7 +137,6 @@
     });
     pill.appendChild(handle);
 
-    // Container expansível (velocidades + botão de pânico)
     const container = document.createElement("div");
     Object.assign(container.style, {
       display: "flex",
@@ -126,10 +177,10 @@
       container.appendChild(btn);
     });
 
-    // Botão Liga/Desliga do Modo Pânico
-    const btnPanico = document.createElement("button");
-    btnPanico.textContent = "🚨";
-    Object.assign(btnPanico.style, {
+    // Botão da Mira (Bolinha)
+    const btnMira = document.createElement("button");
+    btnMira.textContent = "🎯";
+    Object.assign(btnMira.style, {
       border: "none",
       borderRadius: "999px",
       padding: "3px 6px",
@@ -138,12 +189,38 @@
       marginLeft: "2px",
     });
 
+    function atualizarBotaoMira() {
+      btnMira.style.background = miraAtiva ? "#1a73e8" : "rgba(255,255,255,0.1)";
+      btnMira.style.opacity = miraAtiva ? "1" : "0.5";
+      btnMira.title = miraAtiva
+        ? "Mira ATIVA (arraste a bolinha sobre o botão Pular)"
+        : "Mira DESATIVADA (clique para ativar)";
+      dot.style.display = miraAtiva ? "block" : "none";
+    }
+
+    btnMira.addEventListener("click", () => {
+      miraAtiva = !miraAtiva;
+      localStorage.setItem("__ytSkipperTarget", miraAtiva ? "1" : "0");
+      atualizarBotaoMira();
+    });
+
+    // Botão do Modo Pânico
+    const btnPanico = document.createElement("button");
+    btnPanico.textContent = "🚨";
+    Object.assign(btnPanico.style, {
+      border: "none",
+      borderRadius: "999px",
+      padding: "3px 6px",
+      fontSize: "12px",
+      cursor: "pointer",
+    });
+
     function atualizarBotaoPanico() {
       btnPanico.style.background = panicoAtivo ? "#d93025" : "rgba(255,255,255,0.1)";
       btnPanico.style.opacity = panicoAtivo ? "1" : "0.5";
       btnPanico.title = panicoAtivo
         ? "Modo Pânico ATIVO (ESC 3x fecha a guia)"
-        : "Modo Pânico DESATIVADO (clique para ativar)";
+        : "Modo Pânico DESATIVADO";
     }
 
     btnPanico.addEventListener("click", () => {
@@ -152,10 +229,11 @@
       atualizarBotaoPanico();
     });
 
+    container.appendChild(btnMira);
     container.appendChild(btnPanico);
     pill.appendChild(container);
 
-    // Botão de recolher / esconder o menu
+    // Botão de recolher
     const btnToggle = document.createElement("button");
     Object.assign(btnToggle.style, {
       border: "none",
@@ -183,11 +261,11 @@
     pill.appendChild(btnToggle);
 
     atualizarEstiloBotoes();
+    atualizarBotaoMira();
     atualizarBotaoPanico();
     atualizarBotaoToggle();
     document.body.appendChild(pill);
 
-    // Arrastar livremente
     let arrastando = false;
     let offsetX = 0;
     let offsetY = 0;
@@ -219,20 +297,29 @@
 
   criarMenuPilula();
 
-  // --- Skipper de anúncios + trava de velocidade ---
-  function clicarComCoordenadas(el) {
-    const rect = el.getBoundingClientRect();
-    const opts = {
-      bubbles: true,
-      cancelable: true,
-      view: window,
-      clientX: rect.left + rect.width / 2,
-      clientY: rect.top + rect.height / 2,
-    };
+  // --- Cliques e controle de anúncios ---
+  function dispararClique(el, x, y) {
+    const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
     ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach((tipo) => {
       el.dispatchEvent(new MouseEvent(tipo, opts));
     });
-    el.click();
+    if (typeof el.click === "function") el.click();
+  }
+
+  function clicarNaMira() {
+    if (!miraAtiva || arrastandoDot) return;
+    const r = dot.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+
+    // Esconde a bolinha por 1ms para pegar exatamente o botão que está embaixo dela
+    dot.style.pointerEvents = "none";
+    const alvo = document.elementFromPoint(cx, cy);
+    dot.style.pointerEvents = "auto";
+
+    if (alvo && alvo !== document.body && alvo !== document.documentElement) {
+      dispararClique(alvo, cx, cy);
+    }
   }
 
   setInterval(() => {
@@ -256,12 +343,20 @@
       if (isFinite(video.duration) && video.duration > 0) {
         video.currentTime = video.duration;
       }
+
+      // 1. Clica no que estiver embaixo da bolinha manual
+      clicarNaMira();
+
+      // 2. Fallback automático pelos seletores conhecidos
       document
         .querySelectorAll(
           ".ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button, .ytp-skip-ad-button__text"
         )
         .forEach((btn) => {
-          if (btn.offsetParent !== null) clicarComCoordenadas(btn);
+          if (btn.offsetParent !== null) {
+            const rc = btn.getBoundingClientRect();
+            dispararClique(btn, rc.left + rc.width / 2, rc.top + rc.height / 2);
+          }
         });
     } else {
       if (anuncioAtivo) {
@@ -274,5 +369,5 @@
     }
   }, 150);
 
-  console.log("✅ YouTube Ad Skipper v6 (com Modo Pânico) ativado!");
+  console.log("✅ YouTube Ad Skipper v7 (com Mira Manual) ativado!");
 })();
