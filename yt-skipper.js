@@ -1,17 +1,15 @@
 (function () {
   if (window.__ytSkipperAtivo) {
-    alert("YouTube Ad Skipper já está ativo nesta aba!");
+    alert("YouTube Helper já está ativo nesta aba!");
     return;
   }
   window.__ytSkipperAtivo = true;
 
   let estavaMudoAntes = false;
   let anuncioAtivo = false;
-  let ultimoClique = 0;
   let velocidadeAlvo = parseFloat(localStorage.getItem("__ytSkipperSpeed")) || 1;
   let recolhido = localStorage.getItem("__ytSkipperCollapsed") === "1";
   let panicoAtivo = localStorage.getItem("__ytSkipperPanic") === "1";
-  let miraAtiva = localStorage.getItem("__ytSkipperTarget") === "1";
 
   const velocidades = [1, 1.5, 2, 2.5, 3];
   const botoesVel = [];
@@ -45,99 +43,6 @@
     },
     true
   );
-
-  // --- Bolinha arrastável (Mira manual) ---
-  const dot = document.createElement("div");
-  dot.id = "yt-skipper-dot";
-  dot.textContent = "+";
-
-  function obterPosicaoSegura() {
-    const posSalva = (localStorage.getItem("__ytSkipperTargetPos") || "").split(",");
-    let x = parseFloat(posSalva[0]);
-    let y = parseFloat(posSalva[1]);
-    if (!isFinite(x) || x < 0 || x > window.innerWidth - 30) {
-      x = Math.round(window.innerWidth / 2 - 16);
-    }
-    if (!isFinite(y) || y < 0 || y > window.innerHeight - 30) {
-      y = Math.round(window.innerHeight / 2 - 16);
-    }
-    return { x, y };
-  }
-
-  const posInicial = obterPosicaoSegura();
-
-  Object.assign(dot.style, {
-    position: "fixed",
-    left: posInicial.x + "px",
-    top: posInicial.y + "px",
-    width: "32px",
-    height: "32px",
-    borderRadius: "50%",
-    border: "2px solid #ff3b30",
-    background: "rgba(255, 59, 48, 0.35)",
-    color: "#fff",
-    fontSize: "18px",
-    fontWeight: "700",
-    lineHeight: "28px",
-    textAlign: "center",
-    zIndex: "2147483646",
-    cursor: "grab",
-    opacity: "0.2",
-    transition: "opacity 0.25s",
-    display: miraAtiva ? "block" : "none",
-    boxSizing: "border-box",
-    userSelect: "none",
-    boxShadow: "0 0 8px rgba(255, 59, 48, 0.8)",
-  });
-  dot.title = "Arraste para cima do botão Pular";
-
-  let fadeTimer = null;
-  let arrastandoDot = false;
-  let dotOx = 0;
-  let dotOy = 0;
-
-  function destacarBolinha() {
-    clearTimeout(fadeTimer);
-    dot.style.opacity = "0.95";
-    fadeTimer = setTimeout(() => {
-      if (!arrastandoDot) dot.style.opacity = "0.2";
-    }, 3000);
-  }
-
-  dot.addEventListener("mouseenter", () => {
-    clearTimeout(fadeTimer);
-    dot.style.opacity = "0.95";
-  });
-  dot.addEventListener("mouseleave", () => {
-    if (!arrastandoDot) dot.style.opacity = "0.2";
-  });
-
-  dot.addEventListener("mousedown", (e) => {
-    arrastandoDot = true;
-    dot.style.cursor = "grabbing";
-    dot.style.opacity = "0.95";
-    const r = dot.getBoundingClientRect();
-    dotOx = e.clientX - r.left;
-    dotOy = e.clientY - r.top;
-    e.stopPropagation();
-  });
-
-  document.addEventListener("mousemove", (e) => {
-    if (!arrastandoDot) return;
-    dot.style.left = e.clientX - dotOx + "px";
-    dot.style.top = e.clientY - dotOy + "px";
-  });
-
-  document.addEventListener("mouseup", () => {
-    if (!arrastandoDot) return;
-    arrastandoDot = false;
-    dot.style.cursor = "grab";
-    const r = dot.getBoundingClientRect();
-    localStorage.setItem("__ytSkipperTargetPos", `${Math.round(r.left)},${Math.round(r.top)}`);
-    destacarBolinha();
-  });
-
-  document.body.appendChild(dot);
 
   // --- Menu em pílula arrastável ---
   function criarMenuPilula() {
@@ -214,35 +119,6 @@
       container.appendChild(btn);
     });
 
-    const btnMira = document.createElement("button");
-    btnMira.textContent = "🎯";
-    Object.assign(btnMira.style, {
-      border: "none",
-      borderRadius: "999px",
-      padding: "3px 6px",
-      fontSize: "12px",
-      cursor: "pointer",
-      marginLeft: "2px",
-    });
-
-    function atualizarBotaoMira(ativandoAgora) {
-      btnMira.style.background = miraAtiva ? "#1a73e8" : "rgba(255,255,255,0.1)";
-      btnMira.style.opacity = miraAtiva ? "1" : "0.5";
-      dot.style.display = miraAtiva ? "block" : "none";
-      if (miraAtiva && ativandoAgora) {
-        const p = obterPosicaoSegura();
-        dot.style.left = p.x + "px";
-        dot.style.top = p.y + "px";
-        destacarBolinha();
-      }
-    }
-
-    btnMira.addEventListener("click", () => {
-      miraAtiva = !miraAtiva;
-      localStorage.setItem("__ytSkipperTarget", miraAtiva ? "1" : "0");
-      atualizarBotaoMira(true);
-    });
-
     const btnPanico = document.createElement("button");
     btnPanico.textContent = "🚨";
     Object.assign(btnPanico.style, {
@@ -251,11 +127,15 @@
       padding: "3px 6px",
       fontSize: "12px",
       cursor: "pointer",
+      marginLeft: "2px",
     });
 
     function atualizarBotaoPanico() {
       btnPanico.style.background = panicoAtivo ? "#d93025" : "rgba(255,255,255,0.1)";
       btnPanico.style.opacity = panicoAtivo ? "1" : "0.5";
+      btnPanico.title = panicoAtivo
+        ? "Modo Pânico ATIVO (ESC 3x fecha a guia)"
+        : "Modo Pânico DESATIVADO";
     }
 
     btnPanico.addEventListener("click", () => {
@@ -264,7 +144,6 @@
       atualizarBotaoPanico();
     });
 
-    container.appendChild(btnMira);
     container.appendChild(btnPanico);
     pill.appendChild(container);
 
@@ -283,6 +162,7 @@
     function atualizarBotaoToggle() {
       container.style.display = recolhido ? "none" : "flex";
       btnToggle.textContent = recolhido ? velocidadeAlvo + "x" : "−";
+      btnToggle.title = recolhido ? "Expandir menu" : "Recolher menu";
     }
 
     btnToggle.addEventListener("click", () => {
@@ -294,7 +174,6 @@
     pill.appendChild(btnToggle);
 
     atualizarEstiloBotoes();
-    atualizarBotaoMira(false);
     atualizarBotaoPanico();
     atualizarBotaoToggle();
     document.body.appendChild(pill);
@@ -330,34 +209,7 @@
 
   criarMenuPilula();
 
-  // --- Controle seguro (sem alterar velocidade/tempo do anúncio) ---
-  function tentarPular() {
-    const agora = Date.now();
-    if (agora - ultimoClique < 1500) return;
-
-    if (miraAtiva && !arrastandoDot) {
-      const r = dot.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      dot.style.pointerEvents = "none";
-      const alvo = document.elementFromPoint(cx, cy);
-      dot.style.pointerEvents = "auto";
-      if (alvo && typeof alvo.click === "function") {
-        alvo.click();
-        ultimoClique = agora;
-        return;
-      }
-    }
-
-    const btn = document.querySelector(
-      ".ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button"
-    );
-    if (btn && btn.offsetParent !== null) {
-      btn.click();
-      ultimoClique = agora;
-    }
-  }
-
+  // --- Mudo automático em anúncios + trava de velocidade no vídeo ---
   setInterval(() => {
     const player = document.querySelector("#movie_player");
     const video = document.querySelector("video.html5-main-video");
@@ -373,7 +225,6 @@
         anuncioAtivo = true;
       }
       if (!video.muted) video.muted = true;
-      tentarPular();
     } else {
       if (anuncioAtivo) {
         video.muted = estavaMudoAntes;
@@ -385,5 +236,5 @@
     }
   }, 500);
 
-  console.log("✅ YouTube Ad Skipper v7.3 (Modo Seguro) ativado!");
+  console.log("✅ YouTube Helper v8 (sem modo clique) ativado!");
 })();
