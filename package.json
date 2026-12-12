@@ -1,0 +1,23 @@
+{
+  "name": "skipad",
+  "version": "1.0.0",
+  "description": "Bookmarklet que acelera e silencia anúncios do YouTube, sem cliques simulados",
+  "scripts": {
+    "build": "node build.js",
+    "test": "node test/test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ToinDoJegue/skipad.git"
+  },
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/ToinDoJegue/skipad/issues"
+  },
+  "homepage": "https://github.com/ToinDoJegue/skipad#readme",
+  "devDependencies": {
+    "playwright": "^1.63.0",
+    "terser": "^5.51.4"
+  },
+  "private": true
+}

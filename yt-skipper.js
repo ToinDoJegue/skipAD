@@ -1,240 +1,499 @@
+/*
+ * YouTube Helper (skipAD) — v9
+ *
+ * Nenhum clique simulado: o script nunca chama .click() nem dispara eventos
+ * de mouse no player. Durante anúncios ele só mexe em propriedades do
+ * próprio <video> (mudo + velocidade 16x) e esconde banners com CSS.
+ *
+ * Rodar o bookmarklet de novo na mesma aba DESLIGA o helper (liga/desliga).
+ */
 (function () {
-  if (window.__ytSkipperAtivo) {
-    alert("YouTube Helper já está ativo nesta aba!");
+  "use strict";
+
+  // Rodou de novo? Funciona como interruptor: desliga e sai.
+  if (window.__ytSkipper && typeof window.__ytSkipper.desligar === "function") {
+    window.__ytSkipper.desligar();
     return;
   }
-  window.__ytSkipperAtivo = true;
 
-  let estavaMudoAntes = false;
+  const VERSAO = "v9";
+  const PREFIXO = "__ytSkipper";
+  const VEL_ANUNCIO = 16; // máximo aceito pelo Chrome/Firefox
+  const velocidades = [1, 1.25, 1.5, 2, 2.5, 3];
+
+  // localStorage pode falhar (modo privado, cota); nunca deixar isso quebrar o script.
+  const armazenamento = {
+    ler(chave) {
+      try {
+        return localStorage.getItem(PREFIXO + chave);
+      } catch (_) {
+        return null;
+      }
+    },
+    gravar(chave, valor) {
+      try {
+        localStorage.setItem(PREFIXO + chave, valor);
+      } catch (_) {}
+    },
+  };
+
+  let velocidadeAlvo = parseFloat(armazenamento.ler("Speed")) || 1;
+  if (!(velocidadeAlvo > 0 && velocidadeAlvo <= 16)) velocidadeAlvo = 1;
+  let recolhido = armazenamento.ler("Collapsed") === "1";
+  let panicoAtivo = armazenamento.ler("Panic") === "1";
+
+  // Estado do anúncio
   let anuncioAtivo = false;
-  let velocidadeAlvo = parseFloat(localStorage.getItem("__ytSkipperSpeed")) || 1;
-  let recolhido = localStorage.getItem("__ytSkipperCollapsed") === "1";
-  let panicoAtivo = localStorage.getItem("__ytSkipperPanic") === "1";
+  let estavaMudoAntes = false;
+  let videoDoAnuncio = null;
+  let anunciosAcelerados = 0;
 
-  const velocidades = [1, 1.5, 2, 2.5, 3];
-  const botoesVel = [];
+  const limpezas = []; // funções chamadas ao desligar
 
-  // --- Modo Pânico (ESC 3x rápido) ---
+  function ouvir(alvo, evento, fn, opcoes) {
+    alvo.addEventListener(evento, fn, opcoes);
+    limpezas.push(() => alvo.removeEventListener(evento, fn, opcoes));
+  }
+
+  // ---------------------------------------------------------------------------
+  // CSS: esconde banners e anúncios da página (sem clicar em nada)
+  // ---------------------------------------------------------------------------
+  const estilo = document.createElement("style");
+  estilo.id = "yt-skipper-style";
+  estilo.textContent = [
+    "#masthead-ad",
+    "#player-ads",
+    "ytd-ad-slot-renderer",
+    "ytd-in-feed-ad-layout-renderer",
+    "ytd-banner-promo-renderer",
+    "ytd-statement-banner-renderer",
+    "ytd-promoted-sparkles-web-renderer",
+    "ytd-promoted-video-renderer",
+    "ytd-display-ad-renderer",
+    "ytd-compact-promoted-video-renderer",
+    "ytd-action-companion-ad-renderer",
+    "ytd-player-legacy-desktop-watch-ads-renderer",
+    'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]',
+    "ytd-rich-item-renderer:has(ytd-ad-slot-renderer)",
+    "ytd-rich-section-renderer:has(ytd-statement-banner-renderer)",
+    ".ytp-ad-overlay-container",
+    ".ytp-ad-overlay-slot",
+    ".ytp-ad-image-overlay",
+  ]
+    .map((s) => s + "{display:none!important}")
+    .join("\n");
+  (document.head || document.documentElement).appendChild(estilo);
+  limpezas.push(() => estilo.remove());
+
+  // ---------------------------------------------------------------------------
+  // Player
+  // ---------------------------------------------------------------------------
+  function obterPlayer() {
+    return document.querySelector("#movie_player");
+  }
+
+  function obterVideo(player) {
+    return (
+      (player && player.querySelector("video")) ||
+      document.querySelector("video.html5-main-video")
+    );
+  }
+
+  function temAnuncio(player) {
+    return (
+      !!player &&
+      (player.classList.contains("ad-showing") ||
+        player.classList.contains("ad-interrupting"))
+    );
+  }
+
+  function definirVelocidade(video, vel) {
+    if (video && video.playbackRate !== vel) {
+      try {
+        video.playbackRate = vel;
+      } catch (_) {}
+    }
+  }
+
+  // Coração do script. Chamado pelo MutationObserver (reação imediata),
+  // pelos eventos do <video> e por um intervalo de segurança.
+  function verificar() {
+    const player = obterPlayer();
+    const video = obterVideo(player);
+    if (!player || !video) return;
+
+    if (temAnuncio(player)) {
+      if (!anuncioAtivo || videoDoAnuncio !== video) {
+        if (!anuncioAtivo) {
+          estavaMudoAntes = video.muted;
+          anunciosAcelerados++;
+          atualizarContador();
+        }
+        anuncioAtivo = true;
+        videoDoAnuncio = video;
+      }
+      if (!video.muted) video.muted = true;
+      definirVelocidade(video, VEL_ANUNCIO);
+    } else {
+      if (anuncioAtivo) {
+        anuncioAtivo = false;
+        videoDoAnuncio = null;
+        video.muted = estavaMudoAntes;
+      }
+      definirVelocidade(video, velocidadeAlvo);
+    }
+  }
+
+  // Observa a troca de classe do player (ad-showing) e a troca do <video>.
+  let playerObservado = null;
+  const observadorPlayer = new MutationObserver(verificar);
+  limpezas.push(() => observadorPlayer.disconnect());
+
+  // Eventos do vídeo: o YouTube costuma resetar a velocidade ao trocar de mídia.
+  let videoObservado = null;
+  const eventosVideo = ["ratechange", "loadedmetadata", "playing", "volumechange"];
+  function aoEventoVideo() {
+    verificar();
+  }
+  function soltarVideo() {
+    if (!videoObservado) return;
+    eventosVideo.forEach((ev) => videoObservado.removeEventListener(ev, aoEventoVideo));
+    videoObservado = null;
+  }
+  limpezas.push(soltarVideo);
+
+  function conectar() {
+    const player = obterPlayer();
+    if (player && player !== playerObservado) {
+      observadorPlayer.disconnect();
+      observadorPlayer.observe(player, {
+        attributes: true,
+        attributeFilter: ["class"],
+        childList: true,
+        subtree: false,
+      });
+      playerObservado = player;
+    }
+    const video = obterVideo(player);
+    if (video && video !== videoObservado) {
+      soltarVideo();
+      eventosVideo.forEach((ev) => video.addEventListener(ev, aoEventoVideo));
+      videoObservado = video;
+    }
+    verificar();
+  }
+
+  const intervalo = setInterval(conectar, 500);
+  limpezas.push(() => clearInterval(intervalo));
+  ouvir(document, "yt-navigate-finish", conectar);
+
+  // ---------------------------------------------------------------------------
+  // Modo Pânico (ESC 3x rápido)
+  // ---------------------------------------------------------------------------
   let escContagem = 0;
   let escTimer = null;
-
-  window.addEventListener(
+  ouvir(
+    window,
     "keydown",
     (e) => {
       if (!panicoAtivo || e.key !== "Escape") return;
       escContagem++;
       clearTimeout(escTimer);
-
       if (escContagem >= 3) {
         escContagem = 0;
-        const v = document.querySelector("video.html5-main-video");
-        if (v) {
+        document.querySelectorAll("video").forEach((v) => {
           v.muted = true;
           v.pause();
-        }
-        window.close();
-        setTimeout(() => window.location.replace("https://www.google.com"), 100);
+        });
+        // window.close() só funciona em abas abertas por script; o replace
+        // tira a página do histórico, então "voltar" não traz o vídeo de volta.
+        window.location.replace("https://www.google.com");
         return;
       }
-
-      escTimer = setTimeout(() => {
-        escContagem = 0;
-      }, 700);
+      escTimer = setTimeout(() => (escContagem = 0), 700);
     },
     true
   );
+  limpezas.push(() => clearTimeout(escTimer));
 
-  // --- Menu em pílula arrastável ---
-  function criarMenuPilula() {
-    const pill = document.createElement("div");
-    pill.id = "yt-skipper-pill";
-    Object.assign(pill.style, {
-      position: "fixed",
-      bottom: "80px",
-      right: "20px",
-      zIndex: "2147483647",
-      display: "flex",
-      alignItems: "center",
-      gap: "4px",
-      background: "rgba(18, 18, 18, 0.88)",
-      backdropFilter: "blur(6px)",
-      padding: "4px 7px",
-      borderRadius: "999px",
-      border: "1px solid rgba(255, 255, 255, 0.2)",
-      boxShadow: "0 4px 12px rgba(0, 0, 0, 0.45)",
-      fontFamily: "Roboto, Arial, sans-serif",
-      userSelect: "none",
-      color: "#fff",
-    });
+  // ---------------------------------------------------------------------------
+  // Menu em pílula arrastável
+  // ---------------------------------------------------------------------------
+  const botoesVel = [];
+  let contadorEl = null;
 
-    const handle = document.createElement("span");
-    handle.textContent = "⠿";
-    handle.title = "Arrastar menu";
-    Object.assign(handle.style, {
-      cursor: "grab",
-      padding: "0 3px 0 1px",
-      color: "#aaa",
-      fontSize: "14px",
-      lineHeight: "1",
-    });
-    pill.appendChild(handle);
-
-    const container = document.createElement("div");
-    Object.assign(container.style, {
-      display: "flex",
-      alignItems: "center",
-      gap: "4px",
-    });
-
-    function atualizarEstiloBotoes() {
-      botoesVel.forEach(({ btn, val }) => {
-        const ativo = val === velocidadeAlvo;
-        btn.style.background = ativo ? "#ff0000" : "transparent";
-        btn.style.color = ativo ? "#fff" : "#ccc";
-        btn.style.fontWeight = ativo ? "700" : "400";
-      });
-    }
-
-    velocidades.forEach((val) => {
-      const btn = document.createElement("button");
-      btn.textContent = val + "x";
-      Object.assign(btn.style, {
+  function criarBotao(texto, titulo, extra) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = texto;
+    if (titulo) b.title = titulo;
+    Object.assign(
+      b.style,
+      {
         border: "none",
         borderRadius: "999px",
         padding: "4px 7px",
         fontSize: "12px",
+        lineHeight: "1",
         cursor: "pointer",
-      });
+        background: "transparent",
+        color: "#ccc",
+        fontFamily: "inherit",
+      },
+      extra || {}
+    );
+    return b;
+  }
 
-      btn.addEventListener("click", () => {
-        velocidadeAlvo = val;
-        localStorage.setItem("__ytSkipperSpeed", String(val));
-        atualizarEstiloBotoes();
-        atualizarBotaoToggle();
-        const v = document.querySelector("video.html5-main-video");
-        if (v && !anuncioAtivo) v.playbackRate = velocidadeAlvo;
-      });
+  const pill = document.createElement("div");
+  pill.id = "yt-skipper-pill";
+  Object.assign(pill.style, {
+    position: "fixed",
+    bottom: "80px",
+    right: "20px",
+    zIndex: "2147483647",
+    display: "flex",
+    alignItems: "center",
+    gap: "4px",
+    background: "rgba(18, 18, 18, 0.88)",
+    backdropFilter: "blur(6px)",
+    padding: "4px 7px",
+    borderRadius: "999px",
+    border: "1px solid rgba(255, 255, 255, 0.2)",
+    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.45)",
+    fontFamily: "Roboto, Arial, sans-serif",
+    userSelect: "none",
+    color: "#fff",
+    touchAction: "none",
+  });
 
-      botoesVel.push({ btn, val });
-      container.appendChild(btn);
-    });
+  const handle = document.createElement("span");
+  handle.textContent = "⠿";
+  handle.title = "Arrastar menu";
+  Object.assign(handle.style, {
+    cursor: "grab",
+    padding: "0 3px 0 1px",
+    color: "#aaa",
+    fontSize: "14px",
+    lineHeight: "1",
+  });
+  pill.appendChild(handle);
 
-    const btnPanico = document.createElement("button");
-    btnPanico.textContent = "🚨";
-    Object.assign(btnPanico.style, {
-      border: "none",
-      borderRadius: "999px",
-      padding: "3px 6px",
-      fontSize: "12px",
-      cursor: "pointer",
-      marginLeft: "2px",
-    });
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", alignItems: "center", gap: "4px" });
 
-    function atualizarBotaoPanico() {
-      btnPanico.style.background = panicoAtivo ? "#d93025" : "rgba(255,255,255,0.1)";
-      btnPanico.style.opacity = panicoAtivo ? "1" : "0.5";
-      btnPanico.title = panicoAtivo
-        ? "Modo Pânico ATIVO (ESC 3x fecha a guia)"
-        : "Modo Pânico DESATIVADO";
-    }
-
-    btnPanico.addEventListener("click", () => {
-      panicoAtivo = !panicoAtivo;
-      localStorage.setItem("__ytSkipperPanic", panicoAtivo ? "1" : "0");
-      atualizarBotaoPanico();
-    });
-
-    container.appendChild(btnPanico);
-    pill.appendChild(container);
-
-    const btnToggle = document.createElement("button");
-    Object.assign(btnToggle.style, {
-      border: "none",
-      borderRadius: "999px",
-      padding: "3px 7px",
-      fontSize: "11px",
-      fontWeight: "700",
-      cursor: "pointer",
-      background: "rgba(255, 255, 255, 0.14)",
-      color: "#fff",
-    });
-
-    function atualizarBotaoToggle() {
-      container.style.display = recolhido ? "none" : "flex";
-      btnToggle.textContent = recolhido ? velocidadeAlvo + "x" : "−";
-      btnToggle.title = recolhido ? "Expandir menu" : "Recolher menu";
-    }
-
-    btnToggle.addEventListener("click", () => {
-      recolhido = !recolhido;
-      localStorage.setItem("__ytSkipperCollapsed", recolhido ? "1" : "0");
-      atualizarBotaoToggle();
-    });
-
-    pill.appendChild(btnToggle);
-
-    atualizarEstiloBotoes();
-    atualizarBotaoPanico();
-    atualizarBotaoToggle();
-    document.body.appendChild(pill);
-
-    let arrastando = false;
-    let offsetX = 0;
-    let offsetY = 0;
-
-    handle.addEventListener("mousedown", (e) => {
-      arrastando = true;
-      handle.style.cursor = "grabbing";
-      const rect = pill.getBoundingClientRect();
-      offsetX = e.clientX - rect.left;
-      offsetY = e.clientY - rect.top;
-      pill.style.bottom = "auto";
-      pill.style.right = "auto";
-      pill.style.left = rect.left + "px";
-      pill.style.top = rect.top + "px";
-    });
-
-    document.addEventListener("mousemove", (e) => {
-      if (!arrastando) return;
-      pill.style.left = e.clientX - offsetX + "px";
-      pill.style.top = e.clientY - offsetY + "px";
-    });
-
-    document.addEventListener("mouseup", () => {
-      if (!arrastando) return;
-      arrastando = false;
-      handle.style.cursor = "grab";
+  function atualizarEstiloBotoes() {
+    botoesVel.forEach(({ btn, val }) => {
+      const ativo = val === velocidadeAlvo;
+      btn.style.background = ativo ? "#ff0000" : "transparent";
+      btn.style.color = ativo ? "#fff" : "#ccc";
+      btn.style.fontWeight = ativo ? "700" : "400";
     });
   }
 
-  criarMenuPilula();
+  velocidades.forEach((val) => {
+    const btn = criarBotao(val + "x", "Velocidade " + val + "x");
+    btn.addEventListener("click", () => {
+      velocidadeAlvo = val;
+      armazenamento.gravar("Speed", String(val));
+      atualizarEstiloBotoes();
+      atualizarBotaoToggle();
+      verificar();
+    });
+    botoesVel.push({ btn, val });
+    container.appendChild(btn);
+  });
 
-  // --- Mudo automático em anúncios + trava de velocidade no vídeo ---
-  setInterval(() => {
-    const player = document.querySelector("#movie_player");
-    const video = document.querySelector("video.html5-main-video");
-    if (!player || !video) return;
+  contadorEl = document.createElement("span");
+  Object.assign(contadorEl.style, {
+    fontSize: "11px",
+    color: "#8f8",
+    padding: "0 3px",
+    display: "none",
+  });
+  contadorEl.title = "Anúncios acelerados nesta aba";
+  container.appendChild(contadorEl);
 
-    const temAnuncio =
-      player.classList.contains("ad-showing") ||
-      player.classList.contains("ad-interrupting");
+  function atualizarContador() {
+    if (!contadorEl) return;
+    contadorEl.textContent = "⏩" + anunciosAcelerados;
+    contadorEl.style.display = anunciosAcelerados ? "inline" : "none";
+  }
 
-    if (temAnuncio) {
-      if (!anuncioAtivo) {
-        estavaMudoAntes = video.muted;
-        anuncioAtivo = true;
-      }
-      if (!video.muted) video.muted = true;
-    } else {
-      if (anuncioAtivo) {
-        video.muted = estavaMudoAntes;
-        anuncioAtivo = false;
-      }
-      if (video.playbackRate !== velocidadeAlvo) {
-        video.playbackRate = velocidadeAlvo;
-      }
+  const btnPanico = criarBotao("🚨", "", { padding: "3px 6px", marginLeft: "2px" });
+  function atualizarBotaoPanico() {
+    btnPanico.style.background = panicoAtivo ? "#d93025" : "rgba(255,255,255,0.1)";
+    btnPanico.style.opacity = panicoAtivo ? "1" : "0.5";
+    btnPanico.title = panicoAtivo
+      ? "Modo Pânico ATIVO (ESC 3x sai do YouTube)"
+      : "Modo Pânico DESATIVADO";
+  }
+  btnPanico.addEventListener("click", () => {
+    panicoAtivo = !panicoAtivo;
+    armazenamento.gravar("Panic", panicoAtivo ? "1" : "0");
+    atualizarBotaoPanico();
+  });
+  container.appendChild(btnPanico);
+
+  const btnFechar = criarBotao("✕", "Desligar o YouTube Helper", {
+    padding: "3px 6px",
+    color: "#aaa",
+  });
+  btnFechar.addEventListener("click", () => desligar());
+  container.appendChild(btnFechar);
+
+  pill.appendChild(container);
+
+  const btnToggle = criarBotao("", "", {
+    padding: "3px 7px",
+    fontSize: "11px",
+    fontWeight: "700",
+    background: "rgba(255, 255, 255, 0.14)",
+    color: "#fff",
+  });
+  function atualizarBotaoToggle() {
+    container.style.display = recolhido ? "none" : "flex";
+    btnToggle.textContent = recolhido ? velocidadeAlvo + "x" : "−";
+    btnToggle.title = recolhido ? "Expandir menu" : "Recolher menu";
+  }
+  btnToggle.addEventListener("click", () => {
+    recolhido = !recolhido;
+    armazenamento.gravar("Collapsed", recolhido ? "1" : "0");
+    atualizarBotaoToggle();
+    manterNaTela();
+  });
+  pill.appendChild(btnToggle);
+
+  // Teclas digitadas na pílula não devem virar atalhos do YouTube.
+  pill.addEventListener("keydown", (e) => e.stopPropagation());
+
+  atualizarEstiloBotoes();
+  atualizarBotaoPanico();
+  atualizarBotaoToggle();
+  atualizarContador();
+  document.body.appendChild(pill);
+  limpezas.push(() => pill.remove());
+
+  // Posição salva
+  try {
+    const pos = JSON.parse(armazenamento.ler("Pos") || "null");
+    if (pos && typeof pos.left === "number" && typeof pos.top === "number") {
+      pill.style.bottom = "auto";
+      pill.style.right = "auto";
+      pill.style.left = pos.left + "px";
+      pill.style.top = pos.top + "px";
     }
-  }, 500);
+  } catch (_) {}
 
-  console.log("✅ YouTube Helper v8 (sem modo clique) ativado!");
+  function manterNaTela() {
+    if (pill.style.left === "" || pill.style.left === "auto") return;
+    const r = pill.getBoundingClientRect();
+    const maxL = Math.max(0, window.innerWidth - r.width);
+    const maxT = Math.max(0, window.innerHeight - r.height);
+    const l = Math.min(Math.max(0, r.left), maxL);
+    const t = Math.min(Math.max(0, r.top), maxT);
+    pill.style.left = l + "px";
+    pill.style.top = t + "px";
+    return { left: Math.round(l), top: Math.round(t) };
+  }
+  requestAnimationFrame(manterNaTela);
+  ouvir(window, "resize", manterNaTela);
+
+  // Arrastar com mouse ou toque (Pointer Events)
+  let arrastando = false;
+  let offsetX = 0;
+  let offsetY = 0;
+  handle.addEventListener("pointerdown", (e) => {
+    arrastando = true;
+    handle.setPointerCapture(e.pointerId);
+    handle.style.cursor = "grabbing";
+    const r = pill.getBoundingClientRect();
+    offsetX = e.clientX - r.left;
+    offsetY = e.clientY - r.top;
+    pill.style.bottom = "auto";
+    pill.style.right = "auto";
+    pill.style.left = r.left + "px";
+    pill.style.top = r.top + "px";
+    e.preventDefault();
+  });
+  handle.addEventListener("pointermove", (e) => {
+    if (!arrastando) return;
+    pill.style.left = e.clientX - offsetX + "px";
+    pill.style.top = e.clientY - offsetY + "px";
+    manterNaTela();
+  });
+  function soltar() {
+    if (!arrastando) return;
+    arrastando = false;
+    handle.style.cursor = "grab";
+    const pos = manterNaTela();
+    if (pos) armazenamento.gravar("Pos", JSON.stringify(pos));
+  }
+  handle.addEventListener("pointerup", soltar);
+  handle.addEventListener("pointercancel", soltar);
+
+  // Em tela cheia só o player aparece: leva a pílula para dentro dele.
+  ouvir(document, "fullscreenchange", () => {
+    const alvo = document.fullscreenElement || document.body;
+    if (pill.parentNode !== alvo) alvo.appendChild(pill);
+    manterNaTela();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Aviso rápido (substitui o alert, que travava a página)
+  // ---------------------------------------------------------------------------
+  function aviso(texto) {
+    const t = document.createElement("div");
+    t.textContent = texto;
+    Object.assign(t.style, {
+      position: "fixed",
+      left: "50%",
+      bottom: "24px",
+      transform: "translateX(-50%)",
+      zIndex: "2147483647",
+      background: "rgba(18,18,18,0.92)",
+      color: "#fff",
+      padding: "8px 14px",
+      borderRadius: "8px",
+      font: "13px Roboto, Arial, sans-serif",
+      pointerEvents: "none",
+      transition: "opacity .4s",
+    });
+    document.body.appendChild(t);
+    setTimeout(() => (t.style.opacity = "0"), 1600);
+    setTimeout(() => t.remove(), 2100);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Desligar: desfaz tudo e devolve o vídeo ao normal
+  // ---------------------------------------------------------------------------
+  function desligar() {
+    const video = obterVideo(obterPlayer());
+    if (video) {
+      if (anuncioAtivo) video.muted = estavaMudoAntes;
+      definirVelocidade(video, 1);
+    }
+    while (limpezas.length) {
+      try {
+        limpezas.pop()();
+      } catch (_) {}
+    }
+    delete window.__ytSkipper;
+    aviso("YouTube Helper desligado");
+  }
+
+  window.__ytSkipper = {
+    versao: VERSAO,
+    desligar,
+    estado: () => ({
+      anuncioAtivo,
+      velocidadeAlvo,
+      anunciosAcelerados,
+      panicoAtivo,
+    }),
+  };
+
+  conectar();
+  aviso("YouTube Helper " + VERSAO + " ativo (rode de novo para desligar)");
+  console.log("✅ YouTube Helper " + VERSAO + " ativado (sem cliques)");
 })();
