@@ -60,9 +60,28 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   const setAd = (on) =>
     page.evaluate((on) => document.querySelector("#movie_player").classList.toggle("ad-showing", on), on);
 
-  console.log("Ativação");
+  console.log("Modo discreto (padrão)");
   await rodar();
   ok(await page.$("#yt-skipper-pill"), "pílula criada");
+  ok(!(await page.$("#yt-skipper-style")), "nenhum CSS injetado");
+  ok(await page.evaluate(() => getComputedStyle(document.querySelector("#masthead-ad")).display !== "none"), "banner continua na página (não chama atenção)");
+  await page.click("#yt-skipper-pill button:has-text('2x')");
+  await setAd(true);
+  await espera(30);
+  let d = await vid();
+  ok(d.muted && d.rate === 1, "anúncio: só mudo, em 1x (" + JSON.stringify(d) + ")");
+  await page.evaluate(() => (document.querySelector("#movie_player video").playbackRate = 2));
+  await espera(30);
+  ok((await vid()).rate === 1, "anúncio fica em 1x mesmo se algo mudar a velocidade");
+  await setAd(false);
+  await espera(30);
+  d = await vid();
+  ok(!d.muted && d.rate === 2, "fim do anúncio: som volta e vídeo em 2x");
+  await page.click("#yt-skipper-pill button:has-text('1x')");
+
+  console.log("Turbo (⚡)");
+  await page.click("#yt-skipper-pill button:has-text('⚡')");
+  ok(await page.evaluate(() => localStorage.getItem("__ytSkipperTurbo") === "1"), "turbo salvo");
   ok(await page.evaluate(() => getComputedStyle(document.querySelector("#masthead-ad")).display === "none"), "banner do topo escondido");
   ok(await page.evaluate(() => getComputedStyle(document.querySelector("#feedad")).display === "none"), "card de anúncio no feed escondido");
   ok(await page.evaluate(() => getComputedStyle(document.querySelector("#feedok")).display !== "none"), "card normal continua visível");
@@ -114,7 +133,7 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   await espera(30);
   s = await vid();
   ok(!s.muted && s.rate === 2, "e volta ao normal no fim");
-  ok(await page.evaluate(() => window.__ytSkipper.estado().anunciosAcelerados === 3), "contador = 3 anúncios");
+  ok(await page.evaluate(() => window.__ytSkipper.estado().anunciosAcelerados === 4), "contador = 4 anúncios");
 
   console.log("Arrastar (mouse)");
   const h = await page.$("#yt-skipper-pill span");
@@ -149,6 +168,9 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   await rodar();
   await espera(50);
   ok((await vid()).rate === 2, "religado lembra 2x");
+  ok(await page.$("#yt-skipper-style"), "religado lembra o turbo");
+  await page.click("#yt-skipper-pill button:has-text('⚡')");
+  ok(!(await page.$("#yt-skipper-style")), "desligar o turbo remove o CSS na hora");
   await page.click("#yt-skipper-pill button[title^='Desligar']");
   ok(!(await page.$("#yt-skipper-pill")), "botão ✕ desliga");
 

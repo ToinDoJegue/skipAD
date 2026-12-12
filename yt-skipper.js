@@ -2,8 +2,15 @@
  * YouTube Helper (skipAD) — v9
  *
  * Nenhum clique simulado: o script nunca chama .click() nem dispara eventos
- * de mouse no player. Durante anúncios ele só mexe em propriedades do
- * próprio <video> (mudo + velocidade 16x) e esconde banners com CSS.
+ * de mouse no player.
+ *
+ * Modo discreto (padrão): durante anúncios só deixa o vídeo mudo. O anúncio
+ * toca inteiro, na velocidade normal, e nada da página é escondido — é o que
+ * o detector de bloqueador do YouTube menos percebe.
+ *
+ * Modo turbo (botão ⚡): anúncio a 16x e banners escondidos com CSS. Mais
+ * rápido, mas o YouTube pode mostrar a tela "Bloqueadores de anúncios violam
+ * os Termos de Serviço", principalmente em contas logadas.
  *
  * Rodar o bookmarklet de novo na mesma aba DESLIGA o helper (liga/desliga).
  */
@@ -16,7 +23,7 @@
     return;
   }
 
-  const VERSAO = "v9";
+  const VERSAO = "v10";
   const PREFIXO = "__ytSkipper";
   const VEL_ANUNCIO = 16; // máximo aceito pelo Chrome/Firefox
   const velocidades = [1, 1.25, 1.5, 2, 2.5, 3];
@@ -41,6 +48,7 @@
   if (!(velocidadeAlvo > 0 && velocidadeAlvo <= 16)) velocidadeAlvo = 1;
   let recolhido = armazenamento.ler("Collapsed") === "1";
   let panicoAtivo = armazenamento.ler("Panic") === "1";
+  let turbo = armazenamento.ler("Turbo") === "1"; // desligado = modo discreto
 
   // Estado do anúncio
   let anuncioAtivo = false;
@@ -82,7 +90,14 @@
   ]
     .map((s) => s + "{display:none!important}")
     .join("\n");
-  (document.head || document.documentElement).appendChild(estilo);
+  function aplicarCSS() {
+    if (turbo) {
+      if (!estilo.isConnected) (document.head || document.documentElement).appendChild(estilo);
+    } else {
+      estilo.remove();
+    }
+  }
+  aplicarCSS();
   limpezas.push(() => estilo.remove());
 
   // ---------------------------------------------------------------------------
@@ -133,7 +148,9 @@
         videoDoAnuncio = video;
       }
       if (!video.muted) video.muted = true;
-      definirVelocidade(video, VEL_ANUNCIO);
+      // Discreto: anúncio em 1x, como o YouTube toca (ele não deixa mudar a
+      // velocidade de anúncio, então 2x/3x ali também chamaria atenção).
+      definirVelocidade(video, turbo ? VEL_ANUNCIO : 1);
     } else {
       if (anuncioAtivo) {
         anuncioAtivo = false;
@@ -311,14 +328,32 @@
     padding: "0 3px",
     display: "none",
   });
-  contadorEl.title = "Anúncios acelerados nesta aba";
+  contadorEl.title = "Anúncios pegos nesta aba";
   container.appendChild(contadorEl);
 
   function atualizarContador() {
     if (!contadorEl) return;
-    contadorEl.textContent = "⏩" + anunciosAcelerados;
+    contadorEl.textContent = (turbo ? "⏩" : "🔇") + anunciosAcelerados;
     contadorEl.style.display = anunciosAcelerados ? "inline" : "none";
   }
+
+  const btnTurbo = criarBotao("⚡", "", { padding: "3px 6px", marginLeft: "2px" });
+  function atualizarBotaoTurbo() {
+    btnTurbo.style.background = turbo ? "#f9ab00" : "rgba(255,255,255,0.1)";
+    btnTurbo.style.opacity = turbo ? "1" : "0.5";
+    btnTurbo.title = turbo
+      ? "Turbo LIGADO: anúncio a 16x + banners escondidos (o YouTube pode detectar)"
+      : "Modo discreto: anúncio só fica mudo (clique para ligar o turbo)";
+  }
+  btnTurbo.addEventListener("click", () => {
+    turbo = !turbo;
+    armazenamento.gravar("Turbo", turbo ? "1" : "0");
+    atualizarBotaoTurbo();
+    aplicarCSS();
+    atualizarContador();
+    verificar();
+  });
+  container.appendChild(btnTurbo);
 
   const btnPanico = criarBotao("🚨", "", { padding: "3px 6px", marginLeft: "2px" });
   function atualizarBotaoPanico() {
@@ -369,6 +404,7 @@
 
   atualizarEstiloBotoes();
   atualizarBotaoPanico();
+  atualizarBotaoTurbo();
   atualizarBotaoToggle();
   atualizarContador();
   document.body.appendChild(pill);
@@ -490,6 +526,7 @@
       velocidadeAlvo,
       anunciosAcelerados,
       panicoAtivo,
+      turbo,
     }),
   };
 

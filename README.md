@@ -1,6 +1,6 @@
 # skipAD — YouTube Helper
 
-Bookmarklet que acelera (16x) e silencia anúncios em vídeo do YouTube e esconde banners e anúncios do feed. **Não faz nenhum clique simulado**: só mexe na velocidade e no mudo do próprio `<video>` e esconde elementos com CSS.
+Bookmarklet que silencia anúncios em vídeo do YouTube (e, no modo turbo, acelera a 16x e esconde banners). **Não faz nenhum clique simulado**: só mexe no mudo e na velocidade do próprio `<video>`.
 
 ## Instalar
 
@@ -10,10 +10,11 @@ Bookmarklet que acelera (16x) e silencia anúncios em vídeo do YouTube e escond
 
 ## O que faz
 
-- Anúncio em vídeo: fica mudo e roda a 16x (um anúncio de 30 s passa em ~2 s); no fim, som e velocidade voltam como estavam.
-- Esconde banner do topo, cards de anúncio no feed, anúncios ao lado do vídeo e overlays sobre o player.
-- Pílula arrastável (mouse ou toque) com velocidades 1x–3x, contador de anúncios acelerados, modo pânico (🚨: ESC 3x sai para o Google) e ✕ para desligar. Velocidade, posição e preferências ficam salvas.
-- Aparece também em tela cheia.
+- **Modo discreto (padrão):** durante o anúncio o vídeo só fica mudo. O anúncio toca inteiro, em 1x, e nada da página é escondido. É o modo que o detector de bloqueador do YouTube menos percebe.
+- **Modo turbo (botão ⚡):** anúncio a 16x e banners, anúncios do feed e overlays escondidos. Mais rápido, mas o YouTube pode mostrar a tela "Bloqueadores de anúncios violam os Termos de Serviço", principalmente em contas logadas que já foram pegas.
+- No fim do anúncio, som e velocidade voltam como estavam.
+- Pílula arrastável (mouse ou toque) com velocidades 1x–3x, contador de anúncios, ⚡ turbo, modo pânico (🚨: ESC 3x sai para o Google) e ✕ para desligar. Preferências e posição ficam salvas.
+- Aparece também em tela cheia. Nenhum clique é simulado.
 
 ## Testes
 
