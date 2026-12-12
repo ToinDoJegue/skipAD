@@ -256,7 +256,7 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   });
   await rodar();
   ok(await page.evaluate(() => window.__antigaDesligada), "versão antiga é desligada");
-  ok(await page.evaluate(() => window.__ytSkipper && window.__ytSkipper.versao === "v12"), "e a nova abre no lugar, sem recarregar");
+  ok(await page.evaluate(() => window.__ytSkipper && window.__ytSkipper.versao === "v13"), "e a nova abre no lugar, sem recarregar");
   ok(await page.$("#yt-skipper-pill"), "pílula da versão nova aparece");
   await rodar();
   ok(!(await page.$("#yt-skipper-pill")), "rodar a mesma versão de novo continua desligando");

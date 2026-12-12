@@ -19,13 +19,16 @@
  * do YouTube, inclusive "Pular", continuam visíveis e clicáveis — quem clica
  * é você; o script nunca clica.
  *
+ * Botão 🎛: abre outra aba (o site que você digitar). Nela, o mesmo favorito
+ * vira um player de controle remoto desta aba (veja remote.js).
+ *
  * Rodar o bookmarklet de novo na mesma aba DESLIGA o helper (liga/desliga).
  * Se a versão ativa for mais antiga, ela é desligada e a nova abre no lugar.
  */
 (function () {
   "use strict";
 
-  const VERSAO = "v12";
+  const VERSAO = "v13";
 
   // Rodou de novo? Mesma versão: funciona como interruptor (desliga e sai).
   // Versão diferente: desliga a antiga e segue abrindo esta.
@@ -476,6 +479,51 @@
   });
   container.appendChild(btnTurbo);
 
+  const btnRemoto = criarBotao("🎛", "Controle remoto: abrir outra aba que controla este YouTube", {
+    padding: "3px 6px",
+    marginLeft: "2px",
+    background: "rgba(255,255,255,0.1)",
+  });
+  btnRemoto.dataset.ytsk = "remoto";
+  const formRemoto = document.createElement("form");
+  Object.assign(formRemoto.style, { display: "none", alignItems: "center", gap: "4px" });
+  const campoRemoto = document.createElement("input");
+  campoRemoto.type = "text";
+  campoRemoto.placeholder = "site, ex.: wikipedia.org";
+  campoRemoto.value = armazenamento.ler("RemoteUrl") || "";
+  campoRemoto.dataset.ytsk = "remoto-url";
+  Object.assign(campoRemoto.style, {
+    width: "160px",
+    border: "1px solid rgba(255,255,255,0.25)",
+    borderRadius: "999px",
+    background: "rgba(0,0,0,0.4)",
+    color: "#fff",
+    padding: "4px 9px",
+    fontSize: "12px",
+    outline: "none",
+    fontFamily: "inherit",
+  });
+  const btnAbrirRemoto = criarBotao("Abrir", "Abrir a aba de controle", {
+    background: "#1a73e8",
+    color: "#fff",
+    fontWeight: "700",
+  });
+  btnAbrirRemoto.type = "submit";
+  formRemoto.append(campoRemoto, btnAbrirRemoto);
+  btnRemoto.addEventListener("click", () => {
+    const abrir = formRemoto.style.display === "none";
+    formRemoto.style.display = abrir ? "flex" : "none";
+    btnRemoto.style.background = abrir ? "#1a73e8" : "rgba(255,255,255,0.1)";
+    if (abrir) campoRemoto.focus();
+    manterNaTela();
+  });
+  formRemoto.addEventListener("submit", (e) => {
+    e.preventDefault();
+    abrirRemoto(campoRemoto.value);
+  });
+  container.appendChild(btnRemoto);
+  container.appendChild(formRemoto);
+
   const btnCobrir = criarBotao("🙈", "", { padding: "3px 6px", marginLeft: "2px" });
   btnCobrir.dataset.ytsk = "cobrir";
   function atualizarBotaoCobrir() {
@@ -614,6 +662,197 @@
     const alvo = document.fullscreenElement || document.body;
     if (pill.parentNode !== alvo) alvo.appendChild(pill);
     manterNaTela();
+  });
+
+  // ---------------------------------------------------------------------------
+  // 🎛 Controle remoto
+  //
+  // O YouTube manda Cross-Origin-Opener-Policy: same-origin-allow-popups, então
+  // só ele pode abrir a outra aba e continuar ligado a ela. A aba aberta recebe
+  // o nome "skipad-remote:<token>"; só mensagens com esse token são aceitas.
+  // Os comandos usam a API do player (#movie_player), nunca cliques.
+  // ---------------------------------------------------------------------------
+  let tokenRemoto = null;
+  try {
+    tokenRemoto = sessionStorage.getItem(PREFIXO + "Token");
+  } catch (_) {}
+  if (!tokenRemoto) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    tokenRemoto = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    try {
+      sessionStorage.setItem(PREFIXO + "Token", tokenRemoto);
+    } catch (_) {}
+  }
+
+  function abrirRemoto(endereco) {
+    let url = String(endereco || "").trim();
+    if (!url) url = "https://www.wikipedia.org";
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url;
+    if (!/^https?:\/\//i.test(url)) {
+      aviso("Use um endereço que comece com http:// ou https://");
+      return;
+    }
+    armazenamento.gravar("RemoteUrl", endereco.trim());
+    const ref = window.open(url, "skipad-remote:" + tokenRemoto);
+    if (!ref) {
+      aviso("O navegador bloqueou a aba nova. Permita pop-ups do YouTube e tente de novo.");
+      return;
+    }
+    aviso("Aba aberta. Nela, clique no favorito do skipAD para ver o player.");
+    setTimeout(() => {
+      try {
+        if (ref.closed) aviso("Esse site cortou a ligação com o YouTube. Tente outro site no 🎛.");
+      } catch (_) {}
+    }, 4000);
+  }
+
+  let tituloConteudo = "";
+  let canalConteudo = "";
+
+  function lerPlaylist() {
+    const paineis = document.querySelectorAll("ytd-playlist-panel-renderer");
+    for (const p of paineis) {
+      const itens = p.querySelectorAll("ytd-playlist-panel-video-renderer");
+      if (!itens.length) continue;
+      return Array.from(itens, (it) => {
+        const t = it.querySelector("#video-title");
+        const c = it.querySelector("#byline");
+        return {
+          t: ((t && (t.getAttribute("title") || t.textContent)) || "").trim(),
+          c: ((c && c.textContent) || "").trim(),
+          sel: it.hasAttribute("selected"),
+        };
+      });
+    }
+    return [];
+  }
+
+  function apiPlayer() {
+    const player = obterPlayer();
+    const video = obterVideo(player);
+    const tem = (n) => !!player && typeof player[n] === "function";
+    const chamar = (n, ...a) => {
+      try {
+        return player[n](...a);
+      } catch (_) {
+        return undefined;
+      }
+    };
+    const tocando = () => {
+      if (tem("getPlayerState")) {
+        const st = chamar("getPlayerState");
+        if (typeof st === "number") return st === 1 || st === 3;
+      }
+      return !!video && !video.paused;
+    };
+    const mudo = () => (tem("isMuted") ? !!chamar("isMuted") : !!video && video.muted);
+    return { player, video, tem, chamar, tocando, mudo };
+  }
+
+  function estadoRemoto(plKeyRemoto) {
+    const { video, tem, chamar, tocando, mudo } = apiPlayer();
+    const dados = (tem("getVideoData") && chamar("getVideoData")) || {};
+    if (!anuncioAtivo && dados.title) {
+      tituloConteudo = dados.title;
+      canalConteudo = dados.author || "";
+    }
+    const titulo = anuncioAtivo
+      ? tituloConteudo || "Anúncio"
+      : dados.title || tituloConteudo || document.title.replace(/ - YouTube$/, "");
+    const vol = tem("getVolume") ? chamar("getVolume") : video ? video.volume * 100 : 100;
+    const itens = lerPlaylist();
+    const ids = (tem("getPlaylist") && chamar("getPlaylist")) || [];
+    let indice = tem("getPlaylistIndex") ? chamar("getPlaylistIndex") : -1;
+    if (typeof indice !== "number" || indice < 0) indice = itens.findIndex((i) => i.sel);
+    const listaId = new URLSearchParams(location.search).get("list") || "";
+    const total = itens.length || ids.length;
+    const plKey = listaId + ":" + total + ":" + (itens[0] ? itens[0].t : ids[0] || "") + ":" + (itens.length ? itens[itens.length - 1].t : "");
+    const data = {
+      titulo,
+      canal: anuncioAtivo ? canalConteudo : dados.author || canalConteudo,
+      tocando: tocando(),
+      volume: typeof vol === "number" ? vol : 100,
+      mudo: anuncioAtivo ? estavaMudoAntes : mudo(),
+      anuncio: anuncioAtivo,
+      tempo: video && !anuncioAtivo ? video.currentTime : 0,
+      duracao: video && !anuncioAtivo && isFinite(video.duration) ? video.duration : 0,
+      indice: total ? indice : -1,
+      plKey,
+    };
+    if (plKey !== plKeyRemoto) {
+      data.playlist = itens.length
+        ? itens.map((i) => ({ t: i.t, c: i.c }))
+        : ids.map((id, i) => ({ t: "Vídeo " + (i + 1) + " (" + id + ")", c: "" }));
+    }
+    return data;
+  }
+
+  function comandoRemoto(cmd, arg) {
+    const { video, tem, chamar, tocando, mudo } = apiPlayer();
+    if (!video) return "Nenhum vídeo aberto na aba do YouTube.";
+    switch (cmd) {
+      case "alternar":
+        if (tocando()) {
+          if (tem("pauseVideo")) chamar("pauseVideo");
+          else video.pause();
+        } else if (tem("playVideo")) {
+          chamar("playVideo");
+        } else {
+          video.play().catch(() => {});
+        }
+        return null;
+      case "proxima":
+        if (!tem("nextVideo")) return "Não deu para pular para a próxima.";
+        chamar("nextVideo");
+        return null;
+      case "anterior":
+        if (!tem("previousVideo")) return "Não deu para voltar para a anterior.";
+        chamar("previousVideo");
+        return null;
+      case "tocar": {
+        const i = Number(arg);
+        if (!Number.isInteger(i) || i < 0) return null;
+        if (!tem("playVideoAt")) return "Não deu para tocar essa música.";
+        chamar("playVideoAt", i);
+        return null;
+      }
+      case "volume": {
+        const v = Math.min(100, Math.max(0, Math.round(Number(arg) || 0)));
+        if (tem("setVolume")) chamar("setVolume", v);
+        else video.volume = v / 100;
+        if (v > 0) {
+          if (anuncioAtivo) estavaMudoAntes = false;
+          else if (mudo()) tem("unMute") ? chamar("unMute") : (video.muted = false);
+        }
+        return null;
+      }
+      case "mudo":
+        if (anuncioAtivo) {
+          // O anúncio continua mudo; vale para quando ele acabar.
+          estavaMudoAntes = !estavaMudoAntes;
+        } else if (mudo()) {
+          tem("unMute") ? chamar("unMute") : (video.muted = false);
+        } else {
+          tem("mute") ? chamar("mute") : (video.muted = true);
+        }
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  ouvir(window, "message", (e) => {
+    const d = e.data;
+    if (!d || d.skipad !== "cmd" || typeof d.token !== "string" || d.token !== tokenRemoto || !e.source) return;
+    const erro = d.cmd === "estado" ? null : comandoRemoto(d.cmd, d.arg);
+    if (d.cmd !== "estado") verificar();
+    try {
+      e.source.postMessage(
+        { skipad: "estado", token: tokenRemoto, data: estadoRemoto(d.plKey), erro },
+        e.origin && e.origin !== "null" ? e.origin : "*"
+      );
+    } catch (_) {}
   });
 
   // ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@
   "description": "Bookmarklet que acelera e silencia anúncios do YouTube, sem cliques simulados",
   "scripts": {
     "build": "node build.js",
-    "test": "node test/test.js"
+    "test": "node test/test.js && node test/test-remote.js"
   },
   "repository": {
     "type": "git",
