@@ -8,9 +8,12 @@
  * toca inteiro, na velocidade normal, e nada da página é escondido — é o que
  * o detector de bloqueador do YouTube menos percebe.
  *
- * Modo turbo (botão ⚡): anúncio a 16x e banners escondidos com CSS. Mais
- * rápido, mas o YouTube pode mostrar a tela "Bloqueadores de anúncios violam
- * os Termos de Serviço", principalmente em contas logadas.
+ * Botão ⚡ (cada clique passa para o próximo nível):
+ *   ⚡     discreto  — anúncio mudo em 1x (padrão)
+ *   ⚡2x   anúncio mudo em 2x, nada escondido; um pouco mais fácil de detectar
+ *   ⚡16x  turbo     — anúncio a 16x e banners escondidos com CSS; o YouTube
+ *          costuma mostrar a tela "Bloqueadores de anúncios violam os Termos
+ *          de Serviço", principalmente em contas logadas.
  *
  * Rodar o bookmarklet de novo na mesma aba DESLIGA o helper (liga/desliga).
  */
@@ -23,7 +26,7 @@
     return;
   }
 
-  const VERSAO = "v10";
+  const VERSAO = "v11";
   const PREFIXO = "__ytSkipper";
   const VEL_ANUNCIO = 16; // máximo aceito pelo Chrome/Firefox
   const velocidades = [1, 1.25, 1.5, 2, 2.5, 3];
@@ -48,7 +51,16 @@
   if (!(velocidadeAlvo > 0 && velocidadeAlvo <= 16)) velocidadeAlvo = 1;
   let recolhido = armazenamento.ler("Collapsed") === "1";
   let panicoAtivo = armazenamento.ler("Panic") === "1";
-  let turbo = armazenamento.ler("Turbo") === "1"; // desligado = modo discreto
+  // Níveis do botão ⚡: velocidade do anúncio e se esconde banners com CSS.
+  const NIVEIS = [
+    { vel: 1, css: false, rotulo: "⚡", titulo: "Discreto: anúncio mudo em 1x (o mais difícil de detectar)" },
+    { vel: 2, css: false, rotulo: "⚡2x", titulo: "Anúncio mudo em 2x (o YouTube pode perceber)" },
+    { vel: VEL_ANUNCIO, css: true, rotulo: "⚡16x", titulo: "Turbo: anúncio a 16x + banners escondidos (o YouTube costuma detectar)" },
+  ];
+  let nivel = parseInt(armazenamento.ler("AdLevel"), 10);
+  if (!(nivel >= 0 && nivel < NIVEIS.length)) {
+    nivel = armazenamento.ler("Turbo") === "1" ? 2 : 0; // migra a opção da v10
+  }
 
   // Estado do anúncio
   let anuncioAtivo = false;
@@ -91,7 +103,7 @@
     .map((s) => s + "{display:none!important}")
     .join("\n");
   function aplicarCSS() {
-    if (turbo) {
+    if (NIVEIS[nivel].css) {
       if (!estilo.isConnected) (document.head || document.documentElement).appendChild(estilo);
     } else {
       estilo.remove();
@@ -150,7 +162,7 @@
       if (!video.muted) video.muted = true;
       // Discreto: anúncio em 1x, como o YouTube toca (ele não deixa mudar a
       // velocidade de anúncio, então 2x/3x ali também chamaria atenção).
-      definirVelocidade(video, turbo ? VEL_ANUNCIO : 1);
+      definirVelocidade(video, NIVEIS[nivel].vel);
     } else {
       if (anuncioAtivo) {
         anuncioAtivo = false;
@@ -333,21 +345,23 @@
 
   function atualizarContador() {
     if (!contadorEl) return;
-    contadorEl.textContent = (turbo ? "⏩" : "🔇") + anunciosAcelerados;
+    contadorEl.textContent = (nivel ? "⏩" : "🔇") + anunciosAcelerados;
     contadorEl.style.display = anunciosAcelerados ? "inline" : "none";
   }
 
   const btnTurbo = criarBotao("⚡", "", { padding: "3px 6px", marginLeft: "2px" });
+  btnTurbo.dataset.ytsk = "nivel";
   function atualizarBotaoTurbo() {
-    btnTurbo.style.background = turbo ? "#f9ab00" : "rgba(255,255,255,0.1)";
-    btnTurbo.style.opacity = turbo ? "1" : "0.5";
-    btnTurbo.title = turbo
-      ? "Turbo LIGADO: anúncio a 16x + banners escondidos (o YouTube pode detectar)"
-      : "Modo discreto: anúncio só fica mudo (clique para ligar o turbo)";
+    const n = NIVEIS[nivel];
+    btnTurbo.textContent = n.rotulo;
+    btnTurbo.style.background = ["rgba(255,255,255,0.1)", "#1a73e8", "#f9ab00"][nivel];
+    btnTurbo.style.color = "#fff";
+    btnTurbo.style.opacity = nivel ? "1" : "0.6";
+    btnTurbo.title = n.titulo + " — clique para mudar";
   }
   btnTurbo.addEventListener("click", () => {
-    turbo = !turbo;
-    armazenamento.gravar("Turbo", turbo ? "1" : "0");
+    nivel = (nivel + 1) % NIVEIS.length;
+    armazenamento.gravar("AdLevel", String(nivel));
     atualizarBotaoTurbo();
     aplicarCSS();
     atualizarContador();
@@ -526,7 +540,8 @@
       velocidadeAlvo,
       anunciosAcelerados,
       panicoAtivo,
-      turbo,
+      nivel,
+      velAnuncio: NIVEIS[nivel].vel,
     }),
   };
 

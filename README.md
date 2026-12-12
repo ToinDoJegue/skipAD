@@ -1,6 +1,6 @@
 # skipAD — YouTube Helper
 
-Bookmarklet que silencia anúncios em vídeo do YouTube (e, no modo turbo, acelera a 16x e esconde banners). **Não faz nenhum clique simulado**: só mexe no mudo e na velocidade do próprio `<video>`.
+Bookmarklet que silencia anúncios em vídeo do YouTube (e, se você quiser, acelera para 2x ou 16x e esconde banners). **Não faz nenhum clique simulado**: só mexe no mudo e na velocidade do próprio `<video>`.
 
 ## Instalar
 
@@ -10,10 +10,12 @@ Bookmarklet que silencia anúncios em vídeo do YouTube (e, no modo turbo, acele
 
 ## O que faz
 
-- **Modo discreto (padrão):** durante o anúncio o vídeo só fica mudo. O anúncio toca inteiro, em 1x, e nada da página é escondido. É o modo que o detector de bloqueador do YouTube menos percebe.
-- **Modo turbo (botão ⚡):** anúncio a 16x e banners, anúncios do feed e overlays escondidos. Mais rápido, mas o YouTube pode mostrar a tela "Bloqueadores de anúncios violam os Termos de Serviço", principalmente em contas logadas que já foram pegas.
+- **Botão ⚡ (velocidade do anúncio)** — cada clique passa para o próximo nível:
+  - **⚡ discreto (padrão):** o anúncio fica mudo e toca em 1x. Nada da página é escondido. É o nível que o detector de bloqueador do YouTube menos percebe.
+  - **⚡2x:** o anúncio fica mudo e toca em 2x. Nada é escondido. O YouTube não deixa mudar a velocidade de anúncio, então isso é um pouco mais fácil de perceber.
+  - **⚡16x turbo:** anúncio a 16x e banners, anúncios do feed e overlays escondidos. O YouTube costuma mostrar a tela "Bloqueadores de anúncios violam os Termos de Serviço", principalmente em contas logadas.
 - No fim do anúncio, som e velocidade voltam como estavam.
-- Pílula arrastável (mouse ou toque) com velocidades 1x–3x, contador de anúncios, ⚡ turbo, modo pânico (🚨: ESC 3x sai para o Google) e ✕ para desligar. Preferências e posição ficam salvas.
+- Pílula arrastável (mouse ou toque) com velocidades 1x–3x, contador de anúncios, ⚡ velocidade do anúncio, modo pânico (🚨: ESC 3x sai para o Google) e ✕ para desligar. Preferências e posição ficam salvas.
 - Aparece também em tela cheia. Nenhum clique é simulado.
 
 ## Testes
