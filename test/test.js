@@ -13,11 +13,16 @@ const HTML = `<!doctype html><html><head><title>yt mock</title></head><body styl
 <div id="masthead-ad" style="height:50px">BANNER</div>
 <ytd-rich-item-renderer id="feedad"><div id="content"><ytd-ad-slot-renderer>AD</ytd-ad-slot-renderer></div></ytd-rich-item-renderer>
 <ytd-rich-item-renderer id="feedok"><div id="content">VIDEO NORMAL</div></ytd-rich-item-renderer>
-<div id="movie_player" class="html5-video-player" style="width:640px;height:360px;background:#000">
-  <div class="html5-video-container"><video class="video-stream html5-main-video"></video></div>
+<div id="movie_player" class="html5-video-player" style="position:relative;width:640px;height:360px;background:#000">
+  <div class="html5-video-container"><video class="video-stream html5-main-video" style="width:640px;height:360px"></video></div>
   <div class="ytp-ad-overlay-container">OVERLAY</div>
+  <div class="ytp-ad-module"><button class="ytp-skip-ad-button" style="position:absolute;right:0;bottom:60px;z-index:40;padding:10px 16px">Pular</button></div>
 </div>
 <script>
+  window.__pulouManual = 0;
+  document.querySelector(".ytp-skip-ad-button").addEventListener("click", e => {
+    if (e.isTrusted) { window.__pulouManual++; document.querySelector("#movie_player").classList.remove("ad-showing"); }
+  });
   window.__cliquesNoPlayer = 0;
   document.addEventListener("click", e => {
     if (!e.target.closest || !e.target.closest("#yt-skipper-pill")) window.__cliquesNoPlayer++;
@@ -79,6 +84,56 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(!d.muted && d.rate === 2, "fim do anúncio: som volta e vídeo em 2x");
   await page.click("#yt-skipper-pill button[title='Velocidade 1x']");
 
+  console.log("🙈 Cobrir anúncio (ligado por padrão)");
+  const filtro = () => page.evaluate(() => getComputedStyle(document.querySelector("#movie_player video")).filter);
+  const msg = () => page.evaluate(() => {
+    const m = document.querySelector("#movie_player #yt-skipper-ad-msg");
+    return m && getComputedStyle(m).display !== "none" ? m.textContent : null;
+  });
+  ok((await filtro()) === "none" && !(await msg()), "sem anúncio: vídeo nítido e sem aviso");
+  await setAd(true);
+  await espera(30);
+  ok(/blur/.test(await filtro()), "anúncio: vídeo borrado (" + (await filtro()) + ")");
+  ok(/silenciado/.test((await msg()) || ""), "aviso aparece: " + (await msg()));
+  ok(await page.evaluate(() => getComputedStyle(document.querySelector(".ytp-skip-ad-button")).filter === "none"), "botão Pular não fica borrado");
+  const antes = await page.evaluate(() => window.__cliquesNoPlayer);
+  await page.click(".ytp-skip-ad-button"); // clique de verdade do usuário (Playwright falha se algo cobrir o botão)
+  await espera(30);
+  ok((await page.evaluate(() => window.__pulouManual)) === 1, "botão Pular recebe o clique do usuário");
+  ok(!(await page.evaluate(() => document.querySelector("#movie_player").classList.contains("ad-showing"))), "anúncio pulado");
+  await espera(30);
+  ok((await filtro()) === "none" && !(await msg()), "depois de pular: vídeo nítido e aviso some");
+  await page.evaluate((n) => (window.__cliquesNoPlayer = n), antes); // o clique foi do usuário, não do script
+
+  // Pílula parada bem em cima do botão Pular: tem que sair da frente.
+  const bp = await page.evaluate(() => document.querySelector(".ytp-skip-ad-button").getBoundingClientRect().toJSON());
+  await page.evaluate((bp) => {
+    const p = document.querySelector("#yt-skipper-pill");
+    Object.assign(p.style, { left: bp.left - 40 + "px", top: bp.top + "px", right: "auto", bottom: "auto" });
+  }, bp);
+  await setAd(true);
+  await espera(50);
+  const sobre = await page.evaluate(() => {
+    const b = document.querySelector(".ytp-skip-ad-button").getBoundingClientRect();
+    const p = document.querySelector("#yt-skipper-pill").getBoundingClientRect();
+    return !(p.right < b.left || p.left > b.right || p.bottom < b.top || p.top > b.bottom);
+  });
+  ok(!sobre, "pílula sai de cima do botão Pular durante o anúncio");
+  await page.click(".ytp-skip-ad-button");
+  await espera(250);
+  ok((await page.evaluate(() => window.__pulouManual)) === 2, "e o Pular continua clicável");
+  ok(await page.evaluate(() => document.querySelector("#yt-skipper-pill").style.transform === ""), "pílula volta ao lugar depois do anúncio");
+  await page.evaluate(() => (window.__cliquesNoPlayer = 0));
+  await page.evaluate(() => Object.assign(document.querySelector("#yt-skipper-pill").style, { left: "20px", top: "500px" }));
+  await page.click("#yt-skipper-pill button[data-ytsk='cobrir']");
+  await setAd(true);
+  await espera(30);
+  ok((await filtro()) === "none" && !(await msg()), "👁 desligado: anúncio aparece normal");
+  await setAd(false);
+  await espera(30);
+  await page.click("#yt-skipper-pill button[data-ytsk='cobrir']");
+  ok(await page.evaluate(() => localStorage.getItem("__ytSkipperCover") === "1"), "opção de cobrir salva");
+
   console.log("Nível ⚡2x");
   const nivelBtn = "#yt-skipper-pill button[data-ytsk='nivel']";
   await page.click(nivelBtn);
@@ -89,6 +144,7 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   await espera(30);
   d = await vid();
   ok(d.muted && d.rate === 2, "anúncio: mudo em 2x (" + JSON.stringify(d) + ")");
+  ok(/2x/.test((await msg()) || ""), "aviso mostra a velocidade: " + (await msg()));
   await setAd(false);
   await espera(30);
   d = await vid();
@@ -150,7 +206,7 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   await espera(30);
   s = await vid();
   ok(!s.muted && s.rate === 2, "e volta ao normal no fim");
-  ok(await page.evaluate(() => window.__ytSkipper.estado().anunciosAcelerados === 5), "contador = 5 anúncios");
+  ok(await page.evaluate(() => window.__ytSkipper.estado().anunciosAcelerados === 8), "contador = 8 anúncios");
 
   console.log("Arrastar (mouse)");
   const h = await page.$("#yt-skipper-pill span");
@@ -191,6 +247,19 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   ok((await page.textContent(nivelBtn)) === "⚡", "botão volta a mostrar ⚡");
   await page.click("#yt-skipper-pill button[title^='Desligar']");
   ok(!(await page.$("#yt-skipper-pill")), "botão ✕ desliga");
+
+  console.log("Troca de versão sem recarregar");
+  await page.evaluate(() => {
+    // simula uma versão antiga ativa
+    window.__antigaDesligada = false;
+    window.__ytSkipper = { versao: "v9", desligar: () => { window.__antigaDesligada = true; delete window.__ytSkipper; } };
+  });
+  await rodar();
+  ok(await page.evaluate(() => window.__antigaDesligada), "versão antiga é desligada");
+  ok(await page.evaluate(() => window.__ytSkipper && window.__ytSkipper.versao === "v12"), "e a nova abre no lugar, sem recarregar");
+  ok(await page.$("#yt-skipper-pill"), "pílula da versão nova aparece");
+  await rodar();
+  ok(!(await page.$("#yt-skipper-pill")), "rodar a mesma versão de novo continua desligando");
 
   console.log("Cliques");
   ok((await page.evaluate(() => window.__cliquesNoPlayer)) === 0, "nenhum clique fora da pílula foi disparado");

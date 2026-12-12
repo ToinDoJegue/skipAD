@@ -15,18 +15,25 @@
  *          costuma mostrar a tela "Bloqueadores de anúncios violam os Termos
  *          de Serviço", principalmente em contas logadas.
  *
+ * Botão 🙈: cobre o anúncio (vídeo borrado e escurecido + aviso). Os botões
+ * do YouTube, inclusive "Pular", continuam visíveis e clicáveis — quem clica
+ * é você; o script nunca clica.
+ *
  * Rodar o bookmarklet de novo na mesma aba DESLIGA o helper (liga/desliga).
+ * Se a versão ativa for mais antiga, ela é desligada e a nova abre no lugar.
  */
 (function () {
   "use strict";
 
-  // Rodou de novo? Funciona como interruptor: desliga e sai.
-  if (window.__ytSkipper && typeof window.__ytSkipper.desligar === "function") {
-    window.__ytSkipper.desligar();
-    return;
-  }
+  const VERSAO = "v12";
 
-  const VERSAO = "v11";
+  // Rodou de novo? Mesma versão: funciona como interruptor (desliga e sai).
+  // Versão diferente: desliga a antiga e segue abrindo esta.
+  if (window.__ytSkipper && typeof window.__ytSkipper.desligar === "function") {
+    const mesmaVersao = window.__ytSkipper.versao === VERSAO;
+    window.__ytSkipper.desligar({ silencioso: !mesmaVersao });
+    if (mesmaVersao) return;
+  }
   const PREFIXO = "__ytSkipper";
   const VEL_ANUNCIO = 16; // máximo aceito pelo Chrome/Firefox
   const velocidades = [1, 1.25, 1.5, 2, 2.5, 3];
@@ -57,6 +64,7 @@
     { vel: 2, css: false, rotulo: "⚡2x", titulo: "Anúncio mudo em 2x (o YouTube pode perceber)" },
     { vel: VEL_ANUNCIO, css: true, rotulo: "⚡16x", titulo: "Turbo: anúncio a 16x + banners escondidos (o YouTube costuma detectar)" },
   ];
+  let cobrir = armazenamento.ler("Cover") !== "0"; // 🙈 ligado por padrão
   let nivel = parseInt(armazenamento.ler("AdLevel"), 10);
   if (!(nivel >= 0 && nivel < NIVEIS.length)) {
     nivel = armazenamento.ler("Turbo") === "1" ? 2 : 0; // migra a opção da v10
@@ -113,6 +121,98 @@
   limpezas.push(() => estilo.remove());
 
   // ---------------------------------------------------------------------------
+  // 🙈 Cobrir o anúncio: borra só o <video>. Os controles do anúncio (botão
+  // "Pular", "Visitar anunciante") ficam fora do <video>, então continuam
+  // nítidos, e o aviso tem pointer-events:none, então nenhum clique é barrado.
+  // ---------------------------------------------------------------------------
+  const estiloCobrir = document.createElement("style");
+  estiloCobrir.id = "yt-skipper-cover-style";
+  estiloCobrir.textContent =
+    "#movie_player.ad-showing video,#movie_player.ad-interrupting video" +
+    "{filter:blur(32px) brightness(.35) saturate(.6)!important}";
+  function aplicarCobrir() {
+    if (cobrir) {
+      if (!estiloCobrir.isConnected) (document.head || document.documentElement).appendChild(estiloCobrir);
+    } else {
+      estiloCobrir.remove();
+    }
+  }
+  aplicarCobrir();
+  limpezas.push(() => estiloCobrir.remove());
+
+  const avisoAnuncio = document.createElement("div");
+  avisoAnuncio.id = "yt-skipper-ad-msg";
+  Object.assign(avisoAnuncio.style, {
+    position: "absolute",
+    left: "50%",
+    top: "42%",
+    transform: "translate(-50%, -50%)",
+    zIndex: "60",
+    display: "none",
+    flexDirection: "column",
+    alignItems: "center",
+    gap: "6px",
+    maxWidth: "80%",
+    padding: "14px 20px",
+    borderRadius: "12px",
+    background: "rgba(0, 0, 0, 0.55)",
+    color: "#fff",
+    font: "500 18px Roboto, Arial, sans-serif",
+    textAlign: "center",
+    pointerEvents: "none",
+    userSelect: "none",
+  });
+  const avisoTitulo = document.createElement("div");
+  const avisoDica = document.createElement("div");
+  Object.assign(avisoDica.style, { fontSize: "13px", fontWeight: "400", color: "#ccc" });
+  avisoDica.textContent = "Se aparecer o botão “Pular” do YouTube, é só clicar nele.";
+  avisoAnuncio.append(avisoTitulo, avisoDica);
+  limpezas.push(() => avisoAnuncio.remove());
+
+  function atualizarAvisoAnuncio(player, emAnuncio) {
+    if (!cobrir || !emAnuncio || !player) {
+      avisoAnuncio.style.display = "none";
+      return;
+    }
+    if (avisoAnuncio.parentNode !== player) player.appendChild(avisoAnuncio);
+    const vel = NIVEIS[nivel].vel;
+    avisoTitulo.textContent =
+      vel > 1 ? "⏩ Pulando anúncio (" + vel + "x)…" : "🔇 Anúncio silenciado — o vídeo volta sozinho";
+    avisoAnuncio.style.display = "flex";
+  }
+
+  // A pílula nunca pode ficar em cima do botão "Pular" do YouTube: se estiver,
+  // sobe só o necessário enquanto o anúncio durar.
+  const SELETOR_PULAR = [
+    ".ytp-skip-ad-button",
+    ".ytp-ad-skip-button",
+    ".ytp-ad-skip-button-modern",
+    ".ytp-ad-skip-button-container",
+    ".ytp-ad-skip-button-slot",
+  ].join(",");
+  let desvioPx = 0;
+  function desviarDoPular(player, emAnuncio) {
+    const pill = document.getElementById("yt-skipper-pill");
+    if (!pill) return;
+    let novo = 0;
+    const pular = emAnuncio && player.querySelector(SELETOR_PULAR);
+    if (pular) {
+      const b = pular.getBoundingClientRect();
+      const p = pill.getBoundingClientRect(); // já inclui o desvio atual
+      const base = { top: p.top + desvioPx, bottom: p.bottom + desvioPx };
+      const cruza =
+        b.width > 0 &&
+        p.left < b.right + 8 && p.right > b.left - 8 &&
+        base.top < b.bottom + 8 && base.bottom > b.top - 8;
+      if (cruza) novo = Math.round(base.bottom - b.top + 12);
+    }
+    if (novo !== desvioPx) {
+      desvioPx = novo;
+      pill.style.transform = novo ? "translateY(-" + novo + "px)" : "";
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Player
   // ---------------------------------------------------------------------------
   function obterPlayer() {
@@ -147,9 +247,15 @@
   function verificar() {
     const player = obterPlayer();
     const video = obterVideo(player);
-    if (!player || !video) return;
+    if (!player || !video) {
+      avisoAnuncio.style.display = "none";
+      return;
+    }
+    const emAnuncio = temAnuncio(player);
+    atualizarAvisoAnuncio(player, emAnuncio);
+    desviarDoPular(player, emAnuncio);
 
-    if (temAnuncio(player)) {
+    if (emAnuncio) {
       if (!anuncioAtivo || videoDoAnuncio !== video) {
         if (!anuncioAtivo) {
           estavaMudoAntes = video.muted;
@@ -284,6 +390,7 @@
     display: "flex",
     alignItems: "center",
     gap: "4px",
+    transition: "transform .2s",
     background: "rgba(18, 18, 18, 0.88)",
     backdropFilter: "blur(6px)",
     padding: "4px 7px",
@@ -369,6 +476,25 @@
   });
   container.appendChild(btnTurbo);
 
+  const btnCobrir = criarBotao("🙈", "", { padding: "3px 6px", marginLeft: "2px" });
+  btnCobrir.dataset.ytsk = "cobrir";
+  function atualizarBotaoCobrir() {
+    btnCobrir.textContent = cobrir ? "🙈" : "👁";
+    btnCobrir.style.background = cobrir ? "#1a73e8" : "rgba(255,255,255,0.1)";
+    btnCobrir.style.opacity = cobrir ? "1" : "0.6";
+    btnCobrir.title = cobrir
+      ? "Cobrir anúncio LIGADO: borra o anúncio e mostra um aviso (o botão Pular continua clicável)"
+      : "Cobrir anúncio DESLIGADO: o anúncio aparece normalmente";
+  }
+  btnCobrir.addEventListener("click", () => {
+    cobrir = !cobrir;
+    armazenamento.gravar("Cover", cobrir ? "1" : "0");
+    atualizarBotaoCobrir();
+    aplicarCobrir();
+    verificar();
+  });
+  container.appendChild(btnCobrir);
+
   const btnPanico = criarBotao("🚨", "", { padding: "3px 6px", marginLeft: "2px" });
   function atualizarBotaoPanico() {
     btnPanico.style.background = panicoAtivo ? "#d93025" : "rgba(255,255,255,0.1)";
@@ -419,6 +545,7 @@
   atualizarEstiloBotoes();
   atualizarBotaoPanico();
   atualizarBotaoTurbo();
+  atualizarBotaoCobrir();
   atualizarBotaoToggle();
   atualizarContador();
   document.body.appendChild(pill);
@@ -517,7 +644,7 @@
   // ---------------------------------------------------------------------------
   // Desligar: desfaz tudo e devolve o vídeo ao normal
   // ---------------------------------------------------------------------------
-  function desligar() {
+  function desligar(opcoes) {
     const video = obterVideo(obterPlayer());
     if (video) {
       if (anuncioAtivo) video.muted = estavaMudoAntes;
@@ -529,7 +656,7 @@
       } catch (_) {}
     }
     delete window.__ytSkipper;
-    aviso("YouTube Helper desligado");
+    if (!(opcoes && opcoes.silencioso)) aviso("YouTube Helper desligado");
   }
 
   window.__ytSkipper = {
@@ -542,6 +669,7 @@
       panicoAtivo,
       nivel,
       velAnuncio: NIVEIS[nivel].vel,
+      cobrir,
     }),
   };
 
